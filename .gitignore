@@ -1,0 +1,10 @@
+node_modules/
+.expo/
+ios/
+android/
+*.ipa
+Payload/
+.DS_Store
+
+# 图标二进制不进仓库（连接器只推文本），以 base64 文本存放，CI 还原
+assets/*.png
