@@ -2,7 +2,7 @@
   "expo": {
     "name": "郎排队",
     "slug": "sushi-native",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -15,7 +15,12 @@
       "supportsTablet": false,
       "bundleIdentifier": "xyz.qaqfl.sushi",
       "infoPlist": {
-        "UIBackgroundModes": ["fetch", "remote-notification"]
+        "UIBackgroundModes": [
+          "fetch",
+          "remote-notification"
+        ],
+        "NSLocationWhenInUseUsageDescription": "郎排队需要你的位置，才能打开时直接找到离你最近的寿司郎门店。",
+        "NSSupportsLiveActivities": true
       }
     },
     "android": {
@@ -25,6 +30,15 @@
         "foregroundImage": "./assets/icon.png"
       }
     },
-    "plugins": ["expo-notifications"]
+    "plugins": [
+      "expo-notifications",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "郎排队需要你的位置，才能打开时直接找到离你最近的寿司郎门店。"
+        }
+      ],
+      "expo-widgets"
+    ]
   }
 }

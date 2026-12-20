@@ -17,6 +17,10 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
+import * as Location from 'expo-location';
+import { BlurView } from 'expo-blur';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import QueueActivity from './widgets/QueueActivity';
 
 // 非官方工具：数据来自第三方公开查询站「寿司郎取号小助手」
 // (sushiro.chinatsu1124.com)，约每 3 分钟更新，仅限中国大陆网络访问，
@@ -86,12 +90,49 @@ function findValue(obj, keys) {
 }
 
 function normalizeStore(s, region) {
+  const lat = Number(s.latitude ?? s.lat ?? s.store_latitude);
+  const lng = Number(s.longitude ?? s.lng ?? s.lon ?? s.store_longitude);
   return {
     id: s.id ?? s.store_id ?? s.storeId,
     name: s.name ?? s.store_name ?? s.storeName ?? '未命名门店',
     region: s.region ?? region ?? '',
     address: s.address ?? s.store_address ?? '',
+    latitude: Number.isFinite(lat) && lat !== 0 ? lat : undefined,
+    longitude: Number.isFinite(lng) && lng !== 0 ? lng : undefined,
   };
+}
+
+function distanceKm(a, b) {
+  const rad = (d) => (d * Math.PI) / 180;
+  const dLat = rad(b.latitude - a.latitude);
+  const dLng = rad(b.longitude - a.longitude);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+}
+function fmtDistance(km) {
+  if (km === undefined || km === null || !Number.isFinite(km)) return '';
+  return km < 1 ? `${Math.round(km * 1000)}m` : `${km.toFixed(1)}km`;
+}
+// 数据源不带门店坐标时，用 iOS 系统地理编码把门店地址转成坐标（结果缓存）。
+async function storeCoords(store, cache) {
+  if (store.latitude && store.longitude) return { latitude: store.latitude, longitude: store.longitude };
+  const key = String(store.id);
+  if (cache[key]) return cache[key];
+  const queries = [
+    store.address ? `${store.region} ${store.address}` : '',
+    `${store.region} 寿司郎 ${store.name}`,
+  ].filter(Boolean);
+  for (const q of queries) {
+    try {
+      const r = await Location.geocodeAsync(q);
+      if (r && r[0]) {
+        const coords = { latitude: r[0].latitude, longitude: r[0].longitude };
+        cache[key] = coords;
+        return coords;
+      }
+    } catch (e) { /* 试下一个查询 */ }
+  }
+  return null;
 }
 
 function level(wait) {
@@ -171,6 +212,13 @@ export default function App() {
   const [currentNumber, setCurrentNumber] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [regionPicker, setRegionPicker] = useState(false);
+  const [userLoc, setUserLoc] = useState(null);
+  const [distances, setDistances] = useState({});
+  const [nearestId, setNearestId] = useState(null);
+  const [locating, setLocating] = useState(false);
+  const [activityOn, setActivityOn] = useState(false);
+  const activityRef = useRef(null);
+  const queueSessionRef = useRef(null); // { store, myNumber }
   const lastDetailAt = useRef(0);
   const stateRef = useRef({});
   stateRef.current = { selected, reminders, favorites };
@@ -179,6 +227,53 @@ export default function App() {
     (id) => favorites.some((s) => String(s.id) === String(id)),
     [favorites]
   );
+
+  const activityProps = useCallback((store, myNum, current, wait) => {
+    const mineN = Number(myNum); const curN = Number(current);
+    return {
+      storeName: store.name,
+      current: current !== undefined && current !== null ? String(current) : '—',
+      waiting: wait !== undefined && wait !== null ? String(wait) : '—',
+      ahead: mineN && curN ? String(Math.max(0, mineN - curN)) : '—',
+      myNumber: String(myNum),
+    };
+  }, []);
+
+  const endActivity = useCallback(async (finalProps) => {
+    try {
+      const instances = activityRef.current ? [activityRef.current] : QueueActivity.getInstances();
+      for (const inst of instances) {
+        await inst.end(finalProps ? 'default' : 'immediate', finalProps);
+      }
+    } catch (e) { /* 已结束等情况忽略 */ }
+    activityRef.current = null;
+    queueSessionRef.current = null;
+    setActivityOn(false);
+    AsyncStorage.removeItem('sushi-queue-session').catch(() => {});
+  }, []);
+
+  const startActivity = useCallback(async () => {
+    const store = stateRef.current.selected;
+    if (!store) { Alert.alert('先选门店', '先在排队页点开你取号的门店，再来填号码。'); return; }
+    if (!Number(myNumber)) { Alert.alert('填一下号码', '输入你取到的号码，就能上灵动岛。'); return; }
+    const session = { store, myNumber };
+    queueSessionRef.current = session;
+    saveJson('sushi-queue-session', session);
+    const props = activityProps(store, myNumber, currentNumber || (detail && detail.current), detail && detail.wait);
+    try {
+      const existing = QueueActivity.getInstances();
+      if (existing.length) {
+        activityRef.current = existing[0];
+        await existing[0].update(props);
+      } else {
+        activityRef.current = QueueActivity.start(props);
+      }
+      setActivityOn(true);
+      loadDetail(store);
+    } catch (e) {
+      Alert.alert('灵动岛启动失败', '请确认系统设置里允许「郎排队」的实时活动（设置 → 郎排队 → 实时活动）。' + e.message);
+    }
+  }, [myNumber, currentNumber, detail, activityProps]);
 
   const checkReminder = useCallback(async (store, wait) => {
     if (wait === undefined || wait === null || Number.isNaN(Number(wait))) return;
@@ -226,14 +321,53 @@ export default function App() {
       }
       if (d.current !== undefined) setCurrentNumber(String(d.current));
       checkReminder(store, d.wait);
+      const session = queueSessionRef.current;
+      if (session && String(session.store.id) === String(store.id)) {
+        const props = activityProps(store, session.myNumber, d.current, d.wait);
+        const mineN = Number(session.myNumber); const curN = Number(d.current);
+        try {
+          const inst = activityRef.current || QueueActivity.getInstances()[0];
+          if (inst) { activityRef.current = inst; await inst.update(props); }
+        } catch (e) { /* 更新失败不影响主流程 */ }
+        if (mineN && curN && mineN <= curN) {
+          await Notifications.scheduleNotificationAsync({
+            content: { title: '轮到你了！', body: `${store.name} 当前叫号 ${curN}，你的号码 ${mineN}，快去门店。`, sound: true },
+            trigger: null,
+          }).catch(() => {});
+          endActivity({ ...props, ahead: '0' });
+        }
+      }
     } catch (e) {
       setDetailError(e.message);
     } finally {
       setDetailLoading(false);
     }
-  }, [checkReminder]);
+  }, [checkReminder, activityProps, endActivity]);
 
-  const loadStores = useCallback(async (reg) => {
+  const applyDistances = useCallback(async (list, coords, autoSelect) => {
+    if (!coords || !list.length) return list;
+    const cache = await loadJson('sushi-geocode-v1', {});
+    const dist = {};
+    for (const store of list) {
+      const sc = await storeCoords(store, cache);
+      if (sc) dist[String(store.id)] = distanceKm(coords, sc);
+    }
+    saveJson('sushi-geocode-v1', cache);
+    const sorted = [...list].sort((a, b) => (dist[String(a.id)] ?? 1e9) - (dist[String(b.id)] ?? 1e9));
+    setDistances(dist);
+    setStores(sorted);
+    const nearest = sorted.find((st) => dist[String(st.id)] !== undefined);
+    if (nearest) {
+      setNearestId(String(nearest.id));
+      if (autoSelect) {
+        setStatus(`已定位到你附近，离你最近的是 ${nearest.name}（${fmtDistance(dist[String(nearest.id)])}）。`);
+        loadDetail(nearest);
+      }
+    }
+    return sorted;
+  }, [loadDetail]);
+
+  const loadStores = useCallback(async (reg, coords, autoSelectNearest) => {
     if (!reg) return;
     AsyncStorage.setItem('sushi-region', reg).catch(() => {});
     setStatus(`正在加载 ${reg} 的门店…`);
@@ -242,24 +376,64 @@ export default function App() {
     const list = raw.map((s) => normalizeStore(s, reg)).filter((s) => s.id !== undefined);
     setStores(list);
     setStatus(`${reg} 共 ${list.length} 家门店，点一家看实时排队。`);
-    if (list.length === 1) loadDetail(list[0]);
-  }, [loadDetail]);
+    if (coords) {
+      await applyDistances(list, coords, !!autoSelectNearest);
+    } else if (list.length === 1) loadDetail(list[0]);
+  }, [loadDetail, applyDistances]);
+
+  // 打开 App 自动定位：请求权限 -> 拿坐标 -> 反查城市匹配地区。
+  // 拒绝/失败返回 null，上层回退到上次选择/长沙，不卡死。
+  const locate = useCallback(async (regionList) => {
+    try {
+      setLocating(true);
+      const perm = await Location.requestForegroundPermissionsAsync();
+      if (perm.status !== 'granted') return null;
+      let pos = await Location.getLastKnownPositionAsync().catch(() => null);
+      if (!pos) {
+        pos = await Promise.race([
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('定位超时')), 10000)),
+        ]);
+      }
+      const coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
+      setUserLoc(coords);
+      let matched = null;
+      try {
+        const places = await Location.reverseGeocodeAsync(coords);
+        const city = ((places[0] && (places[0].city || places[0].subregion || places[0].region)) || '').replace(/市$/, '');
+        if (city) matched = regionList.find((r) => city.includes(r) || r.includes(city)) || null;
+      } catch (e) { /* 反查失败只用坐标算距离 */ }
+      return { coords, region: matched };
+    } catch (e) {
+      return null;
+    } finally {
+      setLocating(false);
+    }
+  }, []);
 
   const loadRegions = useCallback(async () => {
     const saved = (await AsyncStorage.getItem('sushi-region').catch(() => null)) || '长沙';
     const data = await api('/api/regions');
     const list = data.regions || data.data || [];
     setRegions(list);
-    const reg = list.includes(saved) ? saved : (list.includes('长沙') ? '长沙' : list[0]);
+    setStatus('正在定位你附近的寿司郎…');
+    const located = await locate(list);
+    const reg = (located && located.region) || (list.includes(saved) ? saved : (list.includes('长沙') ? '长沙' : list[0]));
     setRegion(reg);
-    if (reg) await loadStores(reg);
-  }, [loadStores]);
+    if (reg) await loadStores(reg, located && located.coords, !!(located && located.coords));
+  }, [loadStores, locate]);
 
   useEffect(() => {
     (async () => {
       setFavorites(await loadJson('sushi-favorites', []));
       setKnown(await loadJson('sushi-known', {}));
       setReminders(await loadJson('sushi-reminders', {}));
+      const session = await loadJson('sushi-queue-session', null);
+      if (session && session.store && session.myNumber) {
+        queueSessionRef.current = session;
+        setMyNumber(String(session.myNumber));
+        try { if (QueueActivity.getInstances().length) setActivityOn(true); } catch (e) {}
+      }
       loadRegions().catch((e) => setStatus('数据加载失败：' + e.message + '。检查网络后下拉刷新。'));
     })();
   }, [loadRegions]);
@@ -348,8 +522,8 @@ export default function App() {
     return (
       <Pressable key={String(store.id)} style={styles.store} onPress={() => { setTab('queue'); loadDetail(store); }}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.storeName}>{store.name}{isFav(store.id) ? ' ★' : ''}</Text>
-          <Text style={styles.meta}>{store.region}{store.address ? ' · ' + store.address : ''}</Text>
+          <Text style={styles.storeName}>{store.name}{isFav(store.id) ? ' ★' : ''}{String(store.id) === nearestId ? '  · 离你最近' : ''}</Text>
+          <Text style={styles.meta}>{store.region}{distances[String(store.id)] !== undefined ? ' · ' + fmtDistance(distances[String(store.id)]) : ''}{store.address ? ' · ' + store.address : ''}</Text>
           <Text style={[styles.meta, { color, fontWeight: '600' }]}>{label}{k ? ` · ${k.time} 查询` : ''}</Text>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
@@ -445,6 +619,21 @@ export default function App() {
   const mine = Number(myNumber);
   const cur = Number(currentNumber);
 
+  const renderTabs = () => (
+    <>
+      {[['queue', '◎', '排队'], ['favorites', '★', '收藏'], ['mine', '#', '我的号码']].map(([key, icon, label]) => (
+        <Pressable
+          key={key}
+          style={[styles.tabBtn, tab === key && styles.tabBtnActive]}
+          onPress={() => setTab(key)}
+        >
+          <Text style={[styles.tabIcon, tab === key && styles.tabTextActive]}>{icon}</Text>
+          <Text style={[styles.tabText, tab === key && styles.tabTextActive]}>{label}</Text>
+        </Pressable>
+      ))}
+    </>
+  );
+
   return (
     <View style={styles.root}>
       <StatusBar style={dark ? 'light' : 'dark'} />
@@ -462,6 +651,18 @@ export default function App() {
               <View style={styles.row}>
                 <Pressable style={[styles.input, { flex: 1, justifyContent: 'center' }]} onPress={() => setRegionPicker(true)}>
                   <Text style={{ color: c.text, fontSize: 16 }}>{region || '选择地区'} ▾</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.ghost}
+                  onPress={async () => {
+                    const located = await locate(regions);
+                    if (!located) { setStatus('定位失败或未允许定位，已保持当前地区。'); return; }
+                    const reg = located.region || region;
+                    setRegion(reg);
+                    loadStores(reg, located.coords, true).catch((e) => setStatus('数据加载失败：' + e.message));
+                  }}
+                >
+                  <Text style={styles.ghostText}>{locating ? '定位中…' : '⌖ 最近'}</Text>
                 </Pressable>
                 <Pressable style={styles.ghost} onPress={onRefresh}>
                   <Text style={styles.ghostText}>刷新</Text>
@@ -523,6 +724,17 @@ export default function App() {
                 onChangeText={setCurrentNumber}
               />
             </View>
+            <Pressable
+              style={[styles.primary, { marginTop: 14 }]}
+              onPress={() => (activityOn ? endActivity() : startActivity())}
+            >
+              <Text style={styles.primaryText}>{activityOn ? '结束灵动岛排队' : '开始排队 · 上灵动岛'}</Text>
+            </Pressable>
+            <Text style={[styles.meta, { marginTop: 8, lineHeight: 19 }]}>
+              {activityOn
+                ? '灵动岛和锁屏正在显示当前叫号，缩小状态只看叫号，长按放大看门店和还差几桌。每 3 分钟自动更新，到号会通知你。'
+                : '填好号码点开始，灵动岛只显示当前叫号，长按放大显示门店、等待桌数和还差几桌。保持 App 后台运行才会更新。'}
+            </Text>
             {!!mine && !!cur && (
               mine <= cur ? (
                 <Text style={{ color: '#b25e09', marginTop: 12, lineHeight: 21 }}>你的号码已经叫到或过号了，尽快去门店确认。</Text>
@@ -540,16 +752,16 @@ export default function App() {
         </Text>
       </ScrollView>
 
-      <View style={styles.tabs}>
-        {[['queue', '排队'], ['favorites', '收藏'], ['mine', '我的号码']].map(([key, label]) => (
-          <Pressable
-            key={key}
-            style={[styles.tabBtn, tab === key && styles.tabBtnActive]}
-            onPress={() => setTab(key)}
-          >
-            <Text style={[styles.tabText, tab === key && styles.tabTextActive]}>{label}</Text>
-          </Pressable>
-        ))}
+      <View style={styles.tabsWrap} pointerEvents="box-none">
+        {isLiquidGlassAvailable() ? (
+          <GlassView style={styles.tabs} glassEffectStyle="regular" isInteractive>
+            {renderTabs()}
+          </GlassView>
+        ) : (
+          <BlurView style={styles.tabs} intensity={55} tint={dark ? 'dark' : 'light'}>
+            {renderTabs()}
+          </BlurView>
+        )}
       </View>
 
       <Modal visible={regionPicker} animationType="slide" transparent onRequestClose={() => setRegionPicker(false)}>
@@ -567,7 +779,7 @@ export default function App() {
                     setRegion(item);
                     setSelected(null);
                     setDetail(null);
-                    loadStores(item).catch((e) => setStatus('数据加载失败：' + e.message));
+                    setNearestId(null); loadStores(item, userLoc, false).catch((e) => setStatus('数据加载失败：' + e.message));
                   }}
                 >
                   <Text style={{ color: item === region ? RED : c.text, fontSize: 16, fontWeight: item === region ? '700' : '400' }}>
@@ -586,7 +798,7 @@ export default function App() {
 function makeStyles(c) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: c.bg },
-    main: { paddingTop: 64, paddingHorizontal: 16, paddingBottom: 110 },
+    main: { paddingTop: 64, paddingHorizontal: 16, paddingBottom: 96 },
     eyebrow: { color: c.muted, fontSize: 13 },
     h1: { color: c.text, fontSize: 34, fontWeight: '700', letterSpacing: -0.5, marginTop: 2, marginBottom: 4 },
     sub: { color: c.muted, fontSize: 14, lineHeight: 21 },
@@ -613,14 +825,16 @@ function makeStyles(c) {
     stat: { flex: 1, backgroundColor: c.fill, borderRadius: 14, padding: 12, alignItems: 'center' },
     statNum: { color: c.text, fontSize: 20, fontWeight: '700', marginBottom: 2 },
     reminderBox: { borderTopWidth: 1, borderTopColor: c.border, marginTop: 14, paddingTop: 14 },
+    tabsWrap: { position: 'absolute', left: 0, right: 0, bottom: 18, alignItems: 'center' },
     tabs: {
-      position: 'absolute', left: 12, right: 12, bottom: 24, flexDirection: 'row', gap: 4,
-      padding: 5, borderRadius: 999, backgroundColor: c.card, borderWidth: 1, borderColor: c.border,
-      shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 16, shadowOffset: { width: 0, height: 6 },
+      flexDirection: 'row', gap: 2, width: 288, padding: 4, borderRadius: 999, overflow: 'hidden',
+      borderWidth: 1, borderColor: 'rgba(255,255,255,.55)',
+      shadowColor: '#000', shadowOpacity: 0.16, shadowRadius: 18, shadowOffset: { width: 0, height: 8 },
     },
-    tabBtn: { flex: 1, borderRadius: 999, paddingVertical: 10, alignItems: 'center' },
-    tabBtnActive: { backgroundColor: RED },
-    tabText: { color: c.muted, fontWeight: '650', fontSize: 14 },
+    tabBtn: { flex: 1, borderRadius: 999, paddingVertical: 5, alignItems: 'center', justifyContent: 'center' },
+    tabBtnActive: { backgroundColor: 'rgba(200,16,46,.92)' },
+    tabIcon: { color: c.muted, fontWeight: '700', fontSize: 15, lineHeight: 17 },
+    tabText: { color: c.muted, fontWeight: '650', fontSize: 10, lineHeight: 12 },
     tabTextActive: { color: '#fff' },
     modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,.4)', justifyContent: 'flex-end' },
     modalSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: '70%' },
