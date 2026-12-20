@@ -271,7 +271,7 @@ export default function App() {
       setActivityOn(true);
       loadDetail(store);
     } catch (e) {
-      Alert.alert('灵动岛启动失败', '请确认系统设置里允许「郎排队」的实时活动（设置 → 郎排队 → 实时活动）。' + e.message);
+      Alert.alert('灵动岛启动失败', '请确认系统设置里允许「Sushi」的实时活动（设置 → Sushi → 实时活动）。' + e.message);
     }
   }, [myNumber, currentNumber, detail, activityProps]);
 
@@ -516,7 +516,7 @@ export default function App() {
     const next = { ...reminders, [key]: { threshold, enabled: true, notified: false } };
     setReminders(next); saveJson('sushi-reminders', next);
     if (!perm || perm.status !== 'granted') {
-      Alert.alert('通知权限未允许', '到点时没法弹出通知，请在系统设置里允许「郎排队」的通知。');
+      Alert.alert('通知权限未允许', '到点时没法弹出通知，请在系统设置里允许「Sushi」的通知。');
     }
     if (detail && String(detail.store.id) === key) checkReminder(store, detail.wait);
   };
@@ -658,7 +658,7 @@ export default function App() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={RED} />}
       >
         <Text style={styles.eyebrow}>非官方工具 · 数据仅供参考</Text>
-        <Text style={styles.h1}>郎排队</Text>
+        <Text style={styles.h1}>Sushi</Text>
         <Text style={styles.sub}>看寿司郎门店当前叫号、等待桌数和预计等待。取号和叫号以官方小程序与门店为准。</Text>
 
         {tab === 'queue' && (
@@ -741,10 +741,13 @@ export default function App() {
               />
             </View>
             <Pressable
+              key={activityOn ? 'activity-end' : 'activity-start'}
               style={[styles.primary, { marginTop: 14 }]}
               onPress={() => (activityOn ? endActivity() : startActivity())}
             >
-              <Text style={styles.primaryText}>{activityOn ? '结束灵动岛排队' : '开始排队 · 上灵动岛'}</Text>
+              <Text key={activityOn ? 'end' : 'start'} style={styles.primaryText}>
+                {activityOn ? '结束灵动岛排队' : '开始排队 · 上灵动岛'}
+              </Text>
             </Pressable>
             <Text style={[styles.meta, { marginTop: 8, lineHeight: 19 }]}>
               {activityOn

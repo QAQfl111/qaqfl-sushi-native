@@ -2,7 +2,7 @@
   "expo": {
     "name": "app",
     "slug": "sushi-native",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -39,7 +39,25 @@
           "locationWhenInUsePermission": "郎排队需要你的位置，才能打开时直接找到离你最近的寿司郎门店。"
         }
       ],
-      "expo-widgets"
+      [
+        "expo-widgets",
+        {
+          "widgets": [
+            {
+              "name": "QueueActivity",
+              "displayName": "Sushi 排队",
+              "description": "显示寿司郎排队叫号",
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall"
+                ],
+                "initialLayout": "./widgets/QueueActivityInitial.js"
+              }
+            }
+          ]
+        }
+      ],
+      "./plugins/withLiveActivityEmbeddedLayout.js"
     ]
   }
 }
