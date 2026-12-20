@@ -35,12 +35,12 @@ export const queueLayout = (props, environment) => {
         <Spacer />
         <VStack>
           <Text modifiers={[font({ weight: 'bold', size: 24 }), foregroundStyle(white)]}>{waiting}</Text>
-          <Text modifiers={[font({ size: 11 }), foregroundStyle(dim)]}>桌在等</Text>
+          <Text modifiers={[font({ size: 11 }), foregroundStyle(dim)]}>已签到等待</Text>
         </VStack>
         <Spacer />
         <VStack>
           <Text modifiers={[font({ weight: 'bold', size: 24 }), foregroundStyle(white)]}>{ahead}</Text>
-          <Text modifiers={[font({ size: 11 }), foregroundStyle(dim)]}>还差几桌</Text>
+          <Text modifiers={[font({ size: 11 }), foregroundStyle(dim)]}>号码差约</Text>
         </VStack>
       </HStack>
     </VStack>
@@ -77,9 +77,9 @@ export const queueLayout = (props, environment) => {
     ),
     expandedBottom: (
       <HStack modifiers={[padding({ horizontal: 14, bottom: 10, top: 6 })]}>
-        <Text modifiers={[font({ size: 13 }), foregroundStyle(white)]}>{waiting + ' 桌在等'}</Text>
+        <Text modifiers={[font({ size: 13 }), foregroundStyle(white)]}>{'已签到等待 ' + waiting + ' 桌'}</Text>
         <Spacer />
-        <Text modifiers={[font({ weight: 'bold', size: 13 }), foregroundStyle(white)]}>{'还差 ' + ahead + ' 桌到你'}</Text>
+        <Text modifiers={[font({ weight: 'bold', size: 13 }), foregroundStyle(white)]}>{'号码差约 ' + ahead}</Text>
       </HStack>
     ),
   };

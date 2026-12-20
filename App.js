@@ -582,7 +582,7 @@ export default function App() {
         </View>
         <Text style={styles.meta}>{store.region}{store.address ? ' · ' + store.address : ''}</Text>
         <Text style={[styles.big, { color }]}>{d.wait ?? '—'}</Text>
-        <Text style={[styles.meta, { textAlign: 'center' }]}>桌正在等待 · {label}</Text>
+        <Text style={[styles.meta, { textAlign: 'center' }]}>已签到等待桌数 · {label}</Text>
         <View style={styles.stats}>
           <View style={styles.stat}>
             <Text style={styles.statNum}>{d.current ?? '—'}</Text>
@@ -751,15 +751,18 @@ export default function App() {
             </Pressable>
             <Text style={[styles.meta, { marginTop: 8, lineHeight: 19 }]}>
               {activityOn
-                ? '灵动岛和锁屏正在显示当前叫号，缩小状态只看叫号，长按放大看门店和还差几桌。每 3 分钟自动更新，到号会通知你。'
-                : '填好号码点开始，灵动岛只显示当前叫号，长按放大显示门店、等待桌数和还差几桌。保持 App 后台运行才会更新。'}
+                ? '灵动岛和锁屏正在显示当前叫号，缩小状态只看叫号，长按放大看门店、已签到等待桌数和号码差。每 3 分钟自动更新，到号会通知你。'
+                : '填好号码点开始，灵动岛只显示当前叫号，长按放大显示门店、已签到等待桌数和号码差。保持 App 后台运行才会更新。'}
             </Text>
             {!!mine && !!cur && (
               mine <= cur ? (
                 <Text style={{ color: '#b25e09', marginTop: 12, lineHeight: 21 }}>你的号码已经叫到或过号了，尽快去门店确认。</Text>
               ) : (
                 <Text style={{ color: c.text, marginTop: 12, lineHeight: 21 }}>
-                  前面还有 {mine - cur} 桌。{mine - cur <= 5 ? '快到了，建议回门店附近等。' : '还早，可以先去逛逛，过会儿再刷新。'}
+                  {detail && detail.wait !== undefined && detail.wait !== null
+                    ? `已签到等待 ${detail.wait} 桌 · 号码相差约 ${mine - cur}（前面约 ${mine - cur} 个号，含未签到的）。`
+                    : `号码相差约 ${mine - cur}（前面约 ${mine - cur} 个号，含未签到的；先点开门店可看已签到等待桌数）。`}
+                  {mine - cur <= 5 ? '快到了，建议回门店附近等。' : ''}
                 </Text>
               )
             )}
