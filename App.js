@@ -347,9 +347,25 @@ export default function App() {
   const applyDistances = useCallback(async (list, coords, autoSelect) => {
     if (!coords || !list.length) return list;
     const cache = await loadJson('sushi-geocode-v1', {});
+    // 门店坐标放云端（sushi.qaqfl.xyz/api/stores-geo.json），补坐标不用重新打包；
+    // 拉不到用本地缓存，再不行用 iOS 系统地理编码门店地址兜底。
+    let cloudGeo = await loadJson('sushi-stores-geo', []);
+    try {
+      const geoData = await fetchJson(PROXY + '/api/stores-geo.json');
+      if (geoData && Array.isArray(geoData.stores)) {
+        cloudGeo = geoData.stores;
+        saveJson('sushi-stores-geo', cloudGeo);
+      }
+    } catch (e) { /* 用缓存 */ }
+    const cloudCoords = (store) => {
+      const hit = cloudGeo.find((g) =>
+        (!g.region || g.region === store.region) &&
+        (g.keywords || [g.name]).some((k) => k && (store.name.includes(k) || (store.address || '').includes(k))));
+      return hit ? { latitude: hit.latitude, longitude: hit.longitude } : null;
+    };
     const dist = {};
     for (const store of list) {
-      const sc = await storeCoords(store, cache);
+      const sc = cloudCoords(store) || (await storeCoords(store, cache));
       if (sc) dist[String(store.id)] = distanceKm(coords, sc);
     }
     saveJson('sushi-geocode-v1', cache);
